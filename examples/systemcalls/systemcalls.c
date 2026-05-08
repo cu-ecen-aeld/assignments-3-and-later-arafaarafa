@@ -1,5 +1,6 @@
 #include "systemcalls.h"
 
+
 /**
  * @param cmd the command to execute with system()
  * @return true if the command in @param cmd was executed
@@ -16,8 +17,17 @@ bool do_system(const char *cmd)
  *   and return a boolean true if the system() call completed with success
  *   or false() if it returned a failure
 */
+    fflush(stdout);
+    bool state;
+    int call_ret = system(cmd);
 
-    return true;
+    if(call_ret == 0){
+        state = true;
+    }else{
+        state = false;
+    }   
+
+    return state;
 }
 
 /**
@@ -37,6 +47,7 @@ bool do_system(const char *cmd)
 bool do_exec(int count, ...)
 {
     va_list args;
+    bool return_state = true;
     va_start(args, count);
     char * command[count+1];
     int i;
@@ -58,10 +69,37 @@ bool do_exec(int count, ...)
  *   as second argument to the execv() command.
  *
 */
+    fflush(stdout);
+    pid_t child_pid = fork();
+    if(child_pid < 0){
+        perror("Creating child proc failed");
+        return_state = false;
+    }
+    else if(child_pid == 0){
+       execv(command[0], command);
+       perror("execv failed");
+       _exit(1);
+    }else{
+        int status;
+        if (wait(&status) < 0) {
+            perror("wait failed");
+            return_state = false;
+        }
+        if (WIFEXITED(status)) {
+            int exit_code = WEXITSTATUS(status);
+
+            if (exit_code == 0) {
+                printf("Child succeeded\n");
+            } else {
+                printf("Child failed with exit code %d\n", exit_code);
+                return_state = false;
+            }
+        }   
+    }
 
     va_end(args);
 
-    return true;
+    return return_state;
 }
 
 /**
@@ -72,6 +110,7 @@ bool do_exec(int count, ...)
 bool do_exec_redirect(const char *outputfile, int count, ...)
 {
     va_list args;
+    bool return_state = true;
     va_start(args, count);
     char * command[count+1];
     int i;
@@ -92,8 +131,54 @@ bool do_exec_redirect(const char *outputfile, int count, ...)
  *   The rest of the behaviour is same as do_exec()
  *
 */
+    fflush(stdout);
+    pid_t child_pid = fork();
+    if(child_pid < 0){
+        perror("Creating child proc failed");
+        return_state = false;
+    }
+    else if(child_pid == 0){
+
+
+        int fd = open(outputfile, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd < 0) {
+            perror("open");
+            perror("The file can not be opened");
+            _exit(1);
+        }
+
+        // Redirect stdout (fd 1) to file
+        if (dup2(fd, STDOUT_FILENO) < 0) {
+            perror("dup2");
+            close(fd);
+            perror("Could not redirect");
+            _exit(1);
+        }
+        close(fd);
+        execv(command[0], command);
+        perror("execv failed");
+        _exit(1);
+    }else{
+        int status;
+        if (wait(&status) < 0) {
+            perror("wait failed");
+            return_state = false;
+        }
+        if (WIFEXITED(status)) {
+            int exit_code = WEXITSTATUS(status);
+
+            if (exit_code == 0) {
+                printf("Child succeeded\n");
+            } else {
+                printf("Child failed with exit code %d\n", exit_code);
+            }
+        }   
+    }
+
+
+    
 
     va_end(args);
 
-    return true;
+    return return_state;
 }
