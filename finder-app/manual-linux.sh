@@ -34,16 +34,13 @@ if [ ! -e ${OUTDIR}/linux-stable/arch/${ARCH}/boot/Image ]; then
     echo "Checking out version ${KERNEL_VERSION}"
     git checkout ${KERNEL_VERSION}
 
-    # TODO: Add your kernel build steps here
-
+    # Build kernel steps
     make ARCH=${ARCH} CROSS_COMPILE=${CROSS_COMPILE} mrproper
     make ARCH=${ARCH} CROSS_COMPILE=${CROSS_COMPILE} defconfig
     make -j4 ARCH=${ARCH} CROSS_COMPILE=${CROSS_COMPILE} all
     make ARCH=${ARCH} CROSS_COMPILE=${CROSS_COMPILE} modules
     make ARCH=${ARCH} CROSS_COMPILE=${CROSS_COMPILE} dtbs
     cp ${OUTDIR}/linux-stable/arch/${ARCH}/boot/Image "$OUTDIR"
-
-
 fi
 
 echo "Adding the Image in outdir"
@@ -56,92 +53,91 @@ then
     sudo rm  -rf ${OUTDIR}/rootfs
 fi
 
-# TODO: Create necessary base directories
+# Create necessary base directories
 ROOTFS_DIR="$OUTDIR/rootfs"
 
 echo "[*] Creating root filesystem at: $ROOTFS_DIR"
-
+mkdir "$ROOTFS_DIR"
+cd "$ROOTFS_DIR"
 # Create basic Linux filesystem hierarchy
-mkdir -p \
-    "$ROOTFS_DIR"/{bin,sbin,etc,proc,sys,dev,tmp,usr,var,home,root} \
-    "$ROOTFS_DIR"/usr/{bin,sbin,lib} \
-    "$ROOTFS_DIR"/var/{log,run} \
-    "$ROOTFS_DIR"/dev/pts
+mkdir -p bin conf dev etc home lib lib64 proc sbin sys tmp usr var
+mkdir -p usr/bin usr/lib usr/sbin
+mkdir -p var/log
+
 
 cd "$OUTDIR"
 if [ ! -d "${OUTDIR}/busybox" ]
 then
-git clone git://busybox.net/busybox.git
+    git clone git://busybox.net/busybox.git
     cd busybox
     git checkout ${BUSYBOX_VERSION}
-    # TODO:  Configure busybox
-    
+    make distclean
+    make defconfig
 else
     cd busybox
 fi
-make distclean
-make defconfig
-# TODO: Make and install busybox
+
+
+
+# Make and install busybox
 make -j$(nproc) ARCH=${ARCH} CROSS_COMPILE=${CROSS_COMPILE}
 make CONFIG_PREFIX="$ROOTFS_DIR" ARCH=${ARCH} CROSS_COMPILE=${CROSS_COMPILE} install
 
 
-echo "Library dependencies"
-${CROSS_COMPILE}readelf -a "$ROOTFS_DIR/bin/busybox" | grep "program interpreter"
-${CROSS_COMPILE}readelf -a "$ROOTFS_DIR/bin/busybox" | grep "Shared library"
-
-
 SYSROOT=$(${CROSS_COMPILE}gcc -print-sysroot)
 
-ls -lt "$SYSROOT"
-
-# TODO: Add library dependencies to rootfs
-cd "$SYSROOT"
-#the format of the program interpreter output: [Requesting program interpreter: /lib/ld-linux-aarch64.so.1]
-${CROSS_COMPILE}readelf -a "$ROOTFS_DIR/bin/busybox" | grep "program interpreter" | awk '{print $NF}' | tr -d ']' | while read -r line; do
+echo "[*] Resolving dynamic loader..."
+# Extract the program interpreter file name and copy it cleanly to /lib
+${CROSS_COMPILE}readelf -a "$ROOTFS_DIR/bin/busybox" | grep "program interpreter" | awk '{print $NF}' | tr -d ']' | while read -r line;
+do
     interpreter="$SYSROOT/${line}"
     if [ -f "$interpreter" ]; then
         cp "$interpreter" "$ROOTFS_DIR/lib"
-        echo "  Copied $interpreter"
+        echo "  Copied loader: $interpreter -> $ROOTFS_DIR/lib"
     else
-        echo "  WARNING: $interpreter not found"
+        echo "  ERROR: $interpreter not found"
+        exit 1
     fi
 done
 
-#the format of the Shared library output: 0x0000001 (NEEDED) Shared library: [libm.so.6]
-${CROSS_COMPILE}readelf -a "$ROOTFS_DIR/bin/busybox" | grep "Shared library" | awk -F'[][]' '{print $2}' | while read -r line; do
+echo "[*] Resolving shared libraries..."
+# Extract individual needed libraries and copy them cleanly to /lib64
+${CROSS_COMPILE}readelf -a "$ROOTFS_DIR/bin/busybox" | grep "Shared library" | awk -F'[][]' '{print $2}' | while read -r line;
+do
     shared_lib="$SYSROOT/lib64/${line}"
     if [ -f "$shared_lib" ]; then
         cp "$shared_lib" "$ROOTFS_DIR/lib64"
-        echo "  Copied $shared_lib"
+        echo "  Copied library: $shared_lib -> $ROOTFS_DIR/lib64"
     else
         echo "  WARNING: $shared_lib not found"
     fi
 done
 
-# TODO: Make device nodes
+
+ln -sf busybox "$ROOTFS_DIR/bin/sh"
+
 cd "$ROOTFS_DIR"
 sudo mknod -m 666 dev/null c 1 3
 sudo mknod -m 600 dev/console c 5 1
 
-# TODO: Clean and build the writer utility
+# Clean and build the writer utility
 cd "$FINDER_APP_DIR"
 make clean
 make ARCH=${ARCH} CROSS_COMPILE=${CROSS_COMPILE}
 
-# TODO: Copy the finder related scripts and executables to the /home directory
-# on the target rootfs
+# Copy the finder related scripts and executables to target rootfs
 cd "$FINDER_APP_DIR"
-
 cp *.sh "$ROOTFS_DIR/home"
 cp ../conf/*.txt "$ROOTFS_DIR/conf"
 cp -rf conf "$ROOTFS_DIR/home"
 cp writer "$ROOTFS_DIR/home"
 
-# TODO: Chown the root directory
+# Chown the root directory
 cd "$ROOTFS_DIR"
 sudo chown -R root:root *
 
-# TODO: Create initramfs.cpio.gz
+# Create initramfs.cpio.gz
 cd "$ROOTFS_DIR"
 find . | cpio -H newc -ov --owner root:root | gzip > ${OUTDIR}/initramfs.cpio.gz
+
+echo "[*] Build Complete successfully!"
